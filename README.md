@@ -1,6 +1,6 @@
 # OpenRouterTest
 
-A small Python project for testing the OpenRouter API.
+A small Python project for testing the OpenRouter API with interactive model selection.
 
 ## Requirements
 
@@ -28,7 +28,13 @@ Create your local environment file:
 Copy-Item .env.example .env
 ```
 
-Open `.env` and replace the placeholder with your own API key. Keep this file private; it is excluded from Git.
+Open `.env` and add your OpenRouter API key:
+
+```env
+OPENROUTER_API_KEY=your_api_key_here
+```
+
+Keep this file private; it is excluded from Git.
 
 ## Run
 
@@ -36,11 +42,11 @@ Open `.env` and replace the placeholder with your own API key. Keep this file pr
 python main.py
 ```
 
-The script sends a short test prompt, prints the model response, and displays token usage when provided by the API.
+The program asks for an optional model search term. Press Enter to see up to 30 of the lowest-priced text models, or type a name such as a model provider or family to search.
 
-## Model
+For each result, the program displays the model ID, input/output price per million tokens, and context length. Enter the number beside a model to select it. The program then sends a short test prompt and displays token usage when provided by the API.
 
-The default model is `openai/gpt-4o-mini`. You can change `OPENROUTER_MODEL` in your local `.env` file to another model ID supported by OpenRouter.
+The model list is retrieved from OpenRouter each time the program starts, so model availability and prices can change.
 
 ## Security
 
