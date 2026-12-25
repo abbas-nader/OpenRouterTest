@@ -71,8 +71,10 @@ def choose_model(models):
 
         try:
             selected_index = int(selection)
+
             if 1 <= selected_index <= len(models):
                 return models[selected_index - 1]["id"]
+
         except ValueError:
             pass
 
@@ -87,15 +89,23 @@ def main():
     try:
         models = get_models(search_term)
         selected_model = choose_model(models)
+
     except HTTPError as error:
         details = error.read().decode("utf-8", errors="replace")
         raise SystemExit(f"Could not load models (HTTP {error.code}): {details}")
+
     except URLError as error:
         raise SystemExit(f"Could not connect to OpenRouter: {error.reason}")
+
     except (KeyError, json.JSONDecodeError) as error:
         raise SystemExit(f"Unexpected response from OpenRouter: {error}")
 
     print(f"\nSelected model: {selected_model}")
+
+    user_prompt = input("\nEnter your prompt: ").strip()
+
+    if not user_prompt:
+        raise SystemExit("Prompt cannot be empty.")
 
     client = OpenAI(
         base_url=BASE_URL,
@@ -106,10 +116,13 @@ def main():
         response = client.chat.completions.create(
             model=selected_model,
             messages=[
-                {"role": "system", "content": "You are a helpful assistant."},
+                {
+                    "role": "system",
+                    "content": "You are a helpful assistant.",
+                },
                 {
                     "role": "user",
-                    "content": "Explain what an API is in two short sentences.",
+                    "content": user_prompt,
                 },
             ],
             max_tokens=150,
@@ -126,8 +139,10 @@ def main():
 
     except RateLimitError:
         print("Rate limit reached. Check the model limits and your account credits.")
+
     except APIConnectionError:
         print("Could not connect to OpenRouter. Check your internet connection.")
+
     except APIStatusError as error:
         print(f"OpenRouter returned HTTP {error.status_code}: {error.message}")
 
