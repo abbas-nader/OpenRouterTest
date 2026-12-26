@@ -144,6 +144,80 @@ def choose_reasoning_effort(model_info):
         print(f"Please enter a number between 1 and {len(efforts)}.")
 
 
+
+def choose_input():
+    print("\nHow would you like to provide input?")
+    print("1. Enter text manually")
+    print("2. Select a text file")
+
+    while True:
+        choice = input("Choose an option (1 or 2): ").strip()
+
+        if choice == "1":
+            prompt = input("\nEnter your prompt: ").strip()
+            if not prompt:
+                raise SystemExit("Prompt cannot be empty.")
+            return prompt
+
+        if choice == "2":
+            try:
+                import tkinter as tk
+                from tkinter import filedialog
+
+                root = tk.Tk()
+                root.withdraw()
+                root.attributes("-topmost", True)
+
+                file_path = filedialog.askopenfilename(
+                    title="Select a file",
+                    filetypes=[
+                        ("Text files", "*.txt *.md *.csv *.json *.xml *.log"),
+                        ("All files", "*.*"),
+                    ],
+                )
+
+                root.destroy()
+
+            except Exception as error:
+                raise SystemExit(f"Could not open the file picker: {error}")
+
+            if not file_path:
+                print("No file selected. Try again.")
+                continue
+
+            try:
+                with open(file_path, "rb") as file:
+                    file_content = file.read()
+
+                try:
+                    file_text = file_content.decode("utf-8-sig")
+                except UnicodeDecodeError:
+                    file_text = file_content.decode("cp1256")
+
+            except (OSError, UnicodeDecodeError) as error:
+                print(f"Could not read the selected file: {error}")
+                continue
+
+            prompt = input(
+                "\nEnter instructions for the selected file: "
+            ).strip()
+
+            if not prompt:
+                raise SystemExit("Prompt cannot be empty.")
+
+            print(f"\nSelected file: {os.path.basename(file_path)}")
+            print(f"File size: {len(file_content):,} bytes")
+
+            return (
+                f"{prompt}\n\n"
+                f"File name: {os.path.basename(file_path)}\n"
+                "File content:\n"
+                f"{file_text}"
+            )
+
+        print("Please enter 1 or 2.")
+
+
 def main():
     search_term = input(
         "Search models by name (press Enter to see the lowest-priced models): "
@@ -168,10 +242,7 @@ def main():
 
     reasoning_effort = choose_reasoning_effort(selected_model)
 
-    user_prompt = input("\nEnter your prompt: ").strip()
-
-    if not user_prompt:
-        raise SystemExit("Prompt cannot be empty.")
+    user_prompt = choose_input()
 
     client = OpenAI(
         base_url=BASE_URL,
