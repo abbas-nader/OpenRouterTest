@@ -259,7 +259,7 @@ def ask_yes_no(question):
 
 def choose_input():
     file_text = None
-    file_name = None
+    file_path = None
 
     if ask_yes_no("\nDo you have a file to provide? (y/n): "):
         try:
@@ -296,8 +296,7 @@ def choose_input():
             except (OSError, UnicodeDecodeError) as error:
                 raise SystemExit(f"Could not read the selected file: {error}")
 
-            file_name = os.path.basename(file_path)
-            print(f"Selected file: {file_name}")
+            print(f"Selected file: {os.path.basename(file_path)}")
             print(f"File size: {len(file_content):,} bytes")
         else:
             print("No file selected. Continuing with prompt only.")
@@ -323,7 +322,7 @@ def choose_input():
     if file_text is None:
         return prompt, None, None
 
-    return prompt, file_text, file_name
+    return prompt, file_text, file_path
 
 
 
