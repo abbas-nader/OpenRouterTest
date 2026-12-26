@@ -1,5 +1,6 @@
 import json
 import os
+import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -320,14 +321,112 @@ def choose_input():
         raise SystemExit("Prompt cannot be empty.")
 
     if file_text is None:
-        return prompt
+        return prompt, None, None
 
-    return (
-        f"{prompt}\n\n"
-        f"File name: {file_name}\n"
-        "File content:\n"
-        f"{file_text}"
+    return prompt, file_text, file_name
+
+
+
+def create_completion(client, model_id, messages, request_options):
+    return client.chat.completions.create(
+        model=model_id,
+        messages=messages,
+        **request_options,
     )
+
+
+def classify_file(client, model_id, prompt, file_text, file_name, request_options):
+    lines = file_text.splitlines()
+    if not lines:
+        raise SystemExit("The selected file is empty.")
+
+    chunk_size = 120
+    output_path = os.path.join(
+        os.path.dirname(os.path.abspath(file_name)) if os.path.dirname(file_name) else os.getcwd(),
+        "classification_result.md",
+    )
+
+    total_chunks = (len(lines) + chunk_size - 1) // chunk_size
+    total_usage = {"prompt": 0, "completion": 0, "total": 0}
+
+    with open(output_path, "w", encoding="utf-8") as output_file:
+        output_file.write("# Classification Results\n\n")
+        output_file.write(f"- Source file: {file_name}\n")
+        output_file.write(f"- Total input lines: {len(lines)}\n")
+        output_file.write(f"- Chunk size: {chunk_size} lines\n")
+        output_file.write(f"- Total chunks: {total_chunks}\n")
+
+    print(f"\nProcessing {len(lines):,} lines in {total_chunks} chunks.")
+    print(f"Results will be saved to: {output_path}")
+
+    for chunk_index in range(total_chunks):
+        start = chunk_index * chunk_size
+        end = min(start + chunk_size, len(lines))
+        chunk_text = "\n".join(lines[start:end])
+
+        chunk_prompt = (
+            f"{prompt}\n\n"
+            "IMPORTANT: Classify ONLY the categories in the current chunk below. "
+            "Preserve every category name and its count exactly. Do not omit duplicates. "
+            "Place every input entry in exactly one requested group. "
+            "Report totals for this chunk only, and verify that the number of classified "
+            "entries equals the number of input entries in this chunk. "
+            "Do not claim that this is the complete source file.\n\n"
+            f"Chunk {chunk_index + 1} of {total_chunks} "
+            f"(source lines {start + 1}-{end}):\n"
+            "----- BEGIN CHUNK -----\n"
+            f"{chunk_text}\n"
+            "----- END CHUNK -----"
+        )
+
+        print(f"\nProcessing chunk {chunk_index + 1}/{total_chunks} (lines {start + 1}-{end})...")
+        response = None
+
+        for attempt in range(1, 4):
+            try:
+                response = create_completion(
+                    client,
+                    model_id,
+                    [
+                        {"role": "system", "content": "You are a precise data classification assistant. Follow the user's classification rules exactly."},
+                        {"role": "user", "content": chunk_prompt},
+                    ],
+                    request_options,
+                )
+                break
+            except (APIConnectionError, RateLimitError):
+                if attempt == 3:
+                    raise
+                wait_seconds = attempt * 5
+                print(f"Request failed. Retrying in {wait_seconds} seconds ({attempt}/2)...")
+                time.sleep(wait_seconds)
+            except APIStatusError as error:
+                if error.status_code < 500 or attempt == 3:
+                    raise
+                wait_seconds = attempt * 5
+                print(f"Server error. Retrying in {wait_seconds} seconds ({attempt}/2)...")
+                time.sleep(wait_seconds)
+
+        content = response.choices[0].message.content or ""
+        with open(output_path, "a", encoding="utf-8") as output_file:
+            output_file.write(f"\n\n---\n\n## Chunk {chunk_index + 1} (lines {start + 1}-{end})\n\n")
+            output_file.write(content)
+            output_file.write("\n")
+
+        if response.usage:
+            total_usage["prompt"] += response.usage.prompt_tokens or 0
+            total_usage["completion"] += response.usage.completion_tokens or 0
+            total_usage["total"] += response.usage.total_tokens or 0
+
+        print(f"Chunk {chunk_index + 1}/{total_chunks} saved.")
+
+    print("\nAll chunks processed.")
+    print(f"Full result: {output_path}")
+    print("\nCombined token usage:")
+    print(f"Prompt tokens: {total_usage['prompt']}")
+    print(f"Completion tokens: {total_usage['completion']}")
+    print(f"Total tokens: {total_usage['total']}")
+
 
 
 def main():
@@ -348,7 +447,7 @@ def main():
     print(f"\nUsing model: {model_id}")
     print(f"Reasoning effort: {reasoning_effort or 'Not set'}")
 
-    user_prompt = choose_input()
+    user_prompt, file_text, file_name = choose_input()
 
     client = OpenAI(
         base_url=BASE_URL,
@@ -364,29 +463,32 @@ def main():
         }
 
     try:
-        response = client.chat.completions.create(
-            model=model_id,
-            messages=[
-                {
-                    "role": "system",
-                    "content": "You are a helpful assistant.",
-                },
-                {
-                    "role": "user",
-                    "content": user_prompt,
-                },
-            ],
-            **request_options,
-        )
+        if file_text is not None:
+            classify_file(
+                client,
+                model_id,
+                user_prompt,
+                file_text,
+                file_name,
+                request_options,
+            )
+        else:
+            response = create_completion(
+                client,
+                model_id,
+                [{"role": "system", "content": "You are a helpful assistant."},
+                 {"role": "user", "content": user_prompt}],
+                request_options,
+            )
 
-        print("\nResponse:")
-        print(response.choices[0].message.content)
+            print("\nResponse:")
+            print(response.choices[0].message.content)
 
-        if response.usage:
-            print("\nToken usage:")
-            print(f"Prompt tokens: {response.usage.prompt_tokens}")
-            print(f"Completion tokens: {response.usage.completion_tokens}")
-            print(f"Total tokens: {response.usage.total_tokens}")
+            if response.usage:
+                print("\nToken usage:")
+                print(f"Prompt tokens: {response.usage.prompt_tokens}")
+                print(f"Completion tokens: {response.usage.completion_tokens}")
+                print(f"Total tokens: {response.usage.total_tokens}")
 
     except RateLimitError:
         print("Rate limit reached. Check the model limits and your account credits.")
