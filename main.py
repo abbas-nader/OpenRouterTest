@@ -301,7 +301,7 @@ def choose_input():
         else:
             print("No file selected. Continuing with prompt only.")
 
-    print("\nEnter your prompt. Finish by entering an empty line:")
+    print("\nEnter your prompt. Finish by entering END on a separate line:")
     prompt_lines = []
 
     while True:
@@ -310,7 +310,7 @@ def choose_input():
         except EOFError:
             break
 
-        if not line.strip():
+        if line.strip() == "END":
             break
 
         prompt_lines.append(line)
