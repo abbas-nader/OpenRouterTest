@@ -257,6 +257,50 @@ def ask_yes_no(question):
 
 
 def choose_input():
+    file_text = None
+    file_name = None
+
+    if ask_yes_no("\nDo you have a file to provide? (y/n): "):
+        try:
+            import tkinter as tk
+            from tkinter import filedialog
+
+            root = tk.Tk()
+            root.withdraw()
+            root.attributes("-topmost", True)
+
+            file_path = filedialog.askopenfilename(
+                title="Select a file",
+                filetypes=[
+                    ("Text files", "*.txt *.md *.csv *.json *.xml *.log"),
+                    ("All files", "*.*"),
+                ],
+            )
+
+            root.destroy()
+
+        except Exception as error:
+            raise SystemExit(f"Could not open the file picker: {error}")
+
+        if file_path:
+            try:
+                with open(file_path, "rb") as file:
+                    file_content = file.read()
+
+                try:
+                    file_text = file_content.decode("utf-8-sig")
+                except UnicodeDecodeError:
+                    file_text = file_content.decode("cp1256")
+
+            except (OSError, UnicodeDecodeError) as error:
+                raise SystemExit(f"Could not read the selected file: {error}")
+
+            file_name = os.path.basename(file_path)
+            print(f"Selected file: {file_name}")
+            print(f"File size: {len(file_content):,} bytes")
+        else:
+            print("No file selected. Continuing with prompt only.")
+
     print("\nEnter your prompt. Finish by entering an empty line:")
     prompt_lines = []
 
@@ -275,52 +319,12 @@ def choose_input():
     if not prompt:
         raise SystemExit("Prompt cannot be empty.")
 
-    if not ask_yes_no("\nDo you also have a file to provide? (y/n): "):
+    if file_text is None:
         return prompt
-
-    try:
-        import tkinter as tk
-        from tkinter import filedialog
-
-        root = tk.Tk()
-        root.withdraw()
-        root.attributes("-topmost", True)
-
-        file_path = filedialog.askopenfilename(
-            title="Select a file",
-            filetypes=[
-                ("Text files", "*.txt *.md *.csv *.json *.xml *.log"),
-                ("All files", "*.*"),
-            ],
-        )
-
-        root.destroy()
-
-    except Exception as error:
-        raise SystemExit(f"Could not open the file picker: {error}")
-
-    if not file_path:
-        print("No file selected. Sending your prompt without a file.")
-        return prompt
-
-    try:
-        with open(file_path, "rb") as file:
-            file_content = file.read()
-
-        try:
-            file_text = file_content.decode("utf-8-sig")
-        except UnicodeDecodeError:
-            file_text = file_content.decode("cp1256")
-
-    except (OSError, UnicodeDecodeError) as error:
-        raise SystemExit(f"Could not read the selected file: {error}")
-
-    print(f"Selected file: {os.path.basename(file_path)}")
-    print(f"File size: {len(file_content):,} bytes")
 
     return (
         f"{prompt}\n\n"
-        f"File name: {os.path.basename(file_path)}\n"
+        f"File name: {file_name}\n"
         "File content:\n"
         f"{file_text}"
     )
