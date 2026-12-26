@@ -370,8 +370,7 @@ def classify_file(client, model_id, prompt, file_text, file_path, request_option
 
     chunk_size = 120
     source_dir = os.path.dirname(os.path.abspath(file_path))
-    source_name = os.path.splitext(os.path.basename(file_path))[0]
-    output_path = os.path.join(source_dir, "classification_result.md")
+    output_path = os.path.join(source_dir, "classification_processing_log.md")
     group_paths = {
         "WHITELIST": os.path.join(source_dir, "WHITELIST.txt"),
         "BLACKLIST": os.path.join(source_dir, "BLACKLIST.txt"),
@@ -484,7 +483,7 @@ def classify_file(client, model_id, prompt, file_text, file_path, request_option
         )
 
     print("\nAll chunks processed.")
-    print(f"Raw results: {output_path}")
+    print(f"Processing log: {output_path}")
     print("\nGenerated text files:")
     for group, path in group_paths.items():
         print(f"{group}: {path} ({totals[group]} categories)")
