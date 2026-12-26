@@ -8,6 +8,15 @@ from dotenv import load_dotenv
 from openai import APIConnectionError, APIStatusError, OpenAI, RateLimitError
 
 BASE_URL = "https://openrouter.ai/api/v1"
+DEFAULT_REASONING_EFFORTS = [
+    "max",
+    "xhigh",
+    "high",
+    "medium",
+    "low",
+    "minimal",
+    "none",
+]
 
 load_dotenv()
 
@@ -64,6 +73,15 @@ def choose_model(models):
             f"Output: {output_price} / 1M tokens"
         )
         print(f"   Context: {context_length}")
+
+        reasoning = model_info.get("reasoning") or {}
+        supported_efforts = reasoning.get("supported_efforts")
+
+        if supported_efforts:
+            print(f"   Reasoning efforts: {', '.join(supported_efforts)}")
+        elif "supported_efforts" in reasoning:
+            print("   Reasoning efforts: OpenRouter-supported levels")
+
         print()
 
     while True:
@@ -73,12 +91,57 @@ def choose_model(models):
             selected_index = int(selection)
 
             if 1 <= selected_index <= len(models):
-                return models[selected_index - 1]["id"]
+                return models[selected_index - 1]
 
         except ValueError:
             pass
 
         print(f"Please enter a number between 1 and {len(models)}.")
+
+
+def choose_reasoning_effort(model_info):
+    reasoning = model_info.get("reasoning")
+
+    if not isinstance(reasoning, dict) or "supported_efforts" not in reasoning:
+        print("\nThis model does not expose a selectable reasoning effort.")
+        return None
+
+    efforts = reasoning.get("supported_efforts")
+    if efforts is None:
+        efforts = DEFAULT_REASONING_EFFORTS
+
+    if not efforts:
+        print("\nThis model does not provide reasoning effort options.")
+        return None
+
+    default_effort = reasoning.get("default_effort")
+    mandatory = reasoning.get("mandatory", False)
+
+    print("\nAvailable reasoning effort levels:")
+    for index, effort in enumerate(efforts, start=1):
+        default_label = " (default)" if effort == default_effort else ""
+        print(f"{index}. {effort}{default_label}")
+
+    if mandatory:
+        print("Reasoning is required by this model.")
+
+    while True:
+        selection = input(
+            "Choose reasoning effort"
+            + (f" (Enter for {default_effort}): " if default_effort in efforts else ": ")
+        ).strip()
+
+        if not selection and default_effort in efforts:
+            return default_effort
+
+        try:
+            selected_index = int(selection)
+            if 1 <= selected_index <= len(efforts):
+                return efforts[selected_index - 1]
+        except ValueError:
+            pass
+
+        print(f"Please enter a number between 1 and {len(efforts)}.")
 
 
 def main():
@@ -100,7 +163,10 @@ def main():
     except (KeyError, json.JSONDecodeError) as error:
         raise SystemExit(f"Unexpected response from OpenRouter: {error}")
 
-    print(f"\nSelected model: {selected_model}")
+    model_id = selected_model["id"]
+    print(f"\nSelected model: {model_id}")
+
+    reasoning_effort = choose_reasoning_effort(selected_model)
 
     user_prompt = input("\nEnter your prompt: ").strip()
 
@@ -112,9 +178,17 @@ def main():
         api_key=api_key,
     )
 
+    request_options = {}
+    if reasoning_effort:
+        request_options["extra_body"] = {
+            "reasoning": {
+                "effort": reasoning_effort,
+            }
+        }
+
     try:
         response = client.chat.completions.create(
-            model=selected_model,
+            model=model_id,
             messages=[
                 {
                     "role": "system",
@@ -125,7 +199,8 @@ def main():
                     "content": user_prompt,
                 },
             ],
-            max_tokens=150,
+            max_tokens=2000,
+            **request_options,
         )
 
         print("\nResponse:")
