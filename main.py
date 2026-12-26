@@ -334,29 +334,67 @@ def create_completion(client, model_id, messages, request_options):
     )
 
 
-def classify_file(client, model_id, prompt, file_text, file_name, request_options):
+def parse_classification_json(content):
+    text = content.strip()
+
+    if text.startswith("```"):
+        text = text.split("\n", 1)[1]
+        if text.endswith("```"):
+            text = text[:-3].strip()
+
+    first_brace = text.find("{")
+    last_brace = text.rfind("}")
+    if first_brace < 0 or last_brace < first_brace:
+        raise ValueError("The model response does not contain a JSON object.")
+
+    data = json.loads(text[first_brace:last_brace + 1])
+    groups = ("WHITELIST", "BLACKLIST", "REVIEWLIST")
+
+    for group in groups:
+        if group not in data or not isinstance(data[group], list):
+            raise ValueError(f"Missing or invalid {group} array in model response.")
+        if any(not isinstance(category, str) or not category.strip() for category in data[group]):
+            raise ValueError(f"{group} contains an empty or invalid category.")
+
+    extra_groups = set(data) - set(groups)
+    if extra_groups:
+        raise ValueError(f"Unexpected groups in model response: {', '.join(extra_groups)}")
+
+    return data
+
+
+def classify_file(client, model_id, prompt, file_text, file_path, request_options):
     lines = file_text.splitlines()
     if not lines:
         raise SystemExit("The selected file is empty.")
 
     chunk_size = 120
-    output_path = os.path.join(
-        os.path.dirname(os.path.abspath(file_name)) if os.path.dirname(file_name) else os.getcwd(),
-        "classification_result.md",
-    )
+    source_dir = os.path.dirname(os.path.abspath(file_path))
+    source_name = os.path.splitext(os.path.basename(file_path))[0]
+    output_path = os.path.join(source_dir, "classification_result.md")
+    group_paths = {
+        "WHITELIST": os.path.join(source_dir, "WHITELIST.txt"),
+        "BLACKLIST": os.path.join(source_dir, "BLACKLIST.txt"),
+        "REVIEWLIST": os.path.join(source_dir, "REVIEWLIST.txt"),
+    }
 
     total_chunks = (len(lines) + chunk_size - 1) // chunk_size
     total_usage = {"prompt": 0, "completion": 0, "total": 0}
+    totals = {group: 0 for group in group_paths}
+
+    for path in [output_path, *group_paths.values()]:
+        with open(path, "w", encoding="utf-8") as output_file:
+            output_file.write("")
 
     with open(output_path, "w", encoding="utf-8") as output_file:
         output_file.write("# Classification Results\n\n")
-        output_file.write(f"- Source file: {file_name}\n")
+        output_file.write(f"- Source file: {os.path.basename(file_path)}\n")
         output_file.write(f"- Total input lines: {len(lines)}\n")
         output_file.write(f"- Chunk size: {chunk_size} lines\n")
         output_file.write(f"- Total chunks: {total_chunks}\n")
 
     print(f"\nProcessing {len(lines):,} lines in {total_chunks} chunks.")
-    print(f"Results will be saved to: {output_path}")
+    print(f"Text lists will be saved beside the source file in: {source_dir}")
 
     for chunk_index in range(total_chunks):
         start = chunk_index * chunk_size
@@ -365,12 +403,11 @@ def classify_file(client, model_id, prompt, file_text, file_name, request_option
 
         chunk_prompt = (
             f"{prompt}\n\n"
-            "IMPORTANT: Classify ONLY the categories in the current chunk below. "
-            "Preserve every category name and its count exactly. Do not omit duplicates. "
-            "Place every input entry in exactly one requested group. "
-            "Report totals for this chunk only, and verify that the number of classified "
-            "entries equals the number of input entries in this chunk. "
-            "Do not claim that this is the complete source file.\n\n"
+            "Return ONLY one valid JSON object with exactly these three keys: "
+            "WHITELIST, BLACKLIST, REVIEWLIST. Each value must be an array of category-name "
+            "strings. Do not include counts, reasons, Markdown, code fences, or explanations. "
+            "Preserve category names exactly, preserve duplicates, and put every input category "
+            "in exactly one array. Do not add or omit categories.\n\n"
             f"Chunk {chunk_index + 1} of {total_chunks} "
             f"(source lines {start + 1}-{end}):\n"
             "----- BEGIN CHUNK -----\n"
@@ -380,6 +417,8 @@ def classify_file(client, model_id, prompt, file_text, file_name, request_option
 
         print(f"\nProcessing chunk {chunk_index + 1}/{total_chunks} (lines {start + 1}-{end})...")
         response = None
+        parsed = None
+        last_error = None
 
         for attempt in range(1, 4):
             try:
@@ -387,11 +426,16 @@ def classify_file(client, model_id, prompt, file_text, file_name, request_option
                     client,
                     model_id,
                     [
-                        {"role": "system", "content": "You are a precise data classification assistant. Follow the user's classification rules exactly."},
+                        {
+                            "role": "system",
+                            "content": "You are a precise data classification assistant. Return valid JSON only, following the requested schema exactly.",
+                        },
                         {"role": "user", "content": chunk_prompt},
                     ],
                     request_options,
                 )
+                content = response.choices[0].message.content or ""
+                parsed = parse_classification_json(content)
                 break
             except (APIConnectionError, RateLimitError):
                 if attempt == 3:
@@ -405,22 +449,46 @@ def classify_file(client, model_id, prompt, file_text, file_name, request_option
                 wait_seconds = attempt * 5
                 print(f"Server error. Retrying in {wait_seconds} seconds ({attempt}/2)...")
                 time.sleep(wait_seconds)
+            except (ValueError, json.JSONDecodeError) as error:
+                last_error = error
+                if attempt == 3:
+                    raise SystemExit(
+                        f"Could not parse chunk {chunk_index + 1} after 3 attempts: {last_error}"
+                    )
+                print(f"Invalid model output. Retrying chunk ({attempt}/2)...")
 
         content = response.choices[0].message.content or ""
         with open(output_path, "a", encoding="utf-8") as output_file:
-            output_file.write(f"\n\n---\n\n## Chunk {chunk_index + 1} (lines {start + 1}-{end})\n\n")
+            output_file.write(
+                f"\n\n---\n\n## Chunk {chunk_index + 1} "
+                f"(lines {start + 1}-{end})\n\n"
+            )
             output_file.write(content)
             output_file.write("\n")
+
+        for group, categories in parsed.items():
+            with open(group_paths[group], "a", encoding="utf-8") as output_file:
+                for category in categories:
+                    output_file.write(category + "\n")
+            totals[group] += len(categories)
 
         if response.usage:
             total_usage["prompt"] += response.usage.prompt_tokens or 0
             total_usage["completion"] += response.usage.completion_tokens or 0
             total_usage["total"] += response.usage.total_tokens or 0
 
-        print(f"Chunk {chunk_index + 1}/{total_chunks} saved.")
+        classified_count = sum(len(categories) for categories in parsed.values())
+        print(
+            f"Chunk {chunk_index + 1}/{total_chunks} saved "
+            f"({classified_count} categories)."
+        )
 
     print("\nAll chunks processed.")
-    print(f"Full result: {output_path}")
+    print(f"Raw results: {output_path}")
+    print("\nGenerated text files:")
+    for group, path in group_paths.items():
+        print(f"{group}: {path} ({totals[group]} categories)")
+
     print("\nCombined token usage:")
     print(f"Prompt tokens: {total_usage['prompt']}")
     print(f"Completion tokens: {total_usage['completion']}")
