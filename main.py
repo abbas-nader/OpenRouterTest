@@ -145,102 +145,204 @@ def choose_reasoning_effort(model_info):
 
 
 
-def choose_input():
-    print("\nHow would you like to provide input?")
-    print("1. Enter text manually")
-    print("2. Select a text file")
-
-    while True:
-        choice = input("Choose an option (1 or 2): ").strip()
-
-        if choice == "1":
-            prompt = input("\nEnter your prompt: ").strip()
-            if not prompt:
-                raise SystemExit("Prompt cannot be empty.")
-            return prompt
-
-        if choice == "2":
-            try:
-                import tkinter as tk
-                from tkinter import filedialog
-
-                root = tk.Tk()
-                root.withdraw()
-                root.attributes("-topmost", True)
-
-                file_path = filedialog.askopenfilename(
-                    title="Select a file",
-                    filetypes=[
-                        ("Text files", "*.txt *.md *.csv *.json *.xml *.log"),
-                        ("All files", "*.*"),
-                    ],
-                )
-
-                root.destroy()
-
-            except Exception as error:
-                raise SystemExit(f"Could not open the file picker: {error}")
-
-            if not file_path:
-                print("No file selected. Try again.")
-                continue
-
-            try:
-                with open(file_path, "rb") as file:
-                    file_content = file.read()
-
-                try:
-                    file_text = file_content.decode("utf-8-sig")
-                except UnicodeDecodeError:
-                    file_text = file_content.decode("cp1256")
-
-            except (OSError, UnicodeDecodeError) as error:
-                print(f"Could not read the selected file: {error}")
-                continue
-
-            prompt = input(
-                "\nEnter instructions for the selected file: "
-            ).strip()
-
-            if not prompt:
-                raise SystemExit("Prompt cannot be empty.")
-
-            print(f"\nSelected file: {os.path.basename(file_path)}")
-            print(f"File size: {len(file_content):,} bytes")
-
-            return (
-                f"{prompt}\n\n"
-                f"File name: {os.path.basename(file_path)}\n"
-                "File content:\n"
-                f"{file_text}"
-            )
-
-        print("Please enter 1 or 2.")
+def settings_path():
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "settings.json")
 
 
-def main():
+def load_settings():
+    path = settings_path()
+    if not os.path.exists(path):
+        return None
+
+    try:
+        with open(path, "r", encoding="utf-8") as file:
+            settings = json.load(file)
+
+        if not settings.get("model_id") or not isinstance(settings.get("model_info"), dict):
+            return None
+
+        return settings
+    except (OSError, json.JSONDecodeError):
+        print("Could not read settings.json. You will need to configure the app again.")
+        return None
+
+
+def save_settings(model_info, reasoning_effort):
+    settings = {
+        "model_id": model_info["id"],
+        "model_info": model_info,
+        "reasoning_effort": reasoning_effort,
+    }
+
+    with open(settings_path(), "w", encoding="utf-8") as file:
+        json.dump(settings, file, ensure_ascii=False, indent=2)
+
+
+def select_model():
     search_term = input(
         "Search models by name (press Enter to see the lowest-priced models): "
     ).strip()
+    models = get_models(search_term)
+    return choose_model(models)
+
+
+def configure_settings(settings):
+    if settings is None:
+        print("\nFirst-time setup")
+        selected_model = select_model()
+        reasoning_effort = choose_reasoning_effort(selected_model)
+        save_settings(selected_model, reasoning_effort)
+        return {
+            "model_id": selected_model["id"],
+            "model_info": selected_model,
+            "reasoning_effort": reasoning_effort,
+        }
+
+    while True:
+        print("\nCurrent settings:")
+        print(f"Model: {settings['model_id']}")
+        print(f"Reasoning effort: {settings.get('reasoning_effort') or 'Not set'}")
+        print("\n1. Continue with current settings")
+        print("2. Change model")
+        print("3. Change reasoning effort")
+        print("4. Change both")
+
+        choice = input("Choose an option (1-4): ").strip()
+
+        if choice == "1":
+            return settings
+
+        if choice == "2":
+            selected_model = select_model()
+            reasoning_effort = choose_reasoning_effort(selected_model)
+            save_settings(selected_model, reasoning_effort)
+            settings = {
+                "model_id": selected_model["id"],
+                "model_info": selected_model,
+                "reasoning_effort": reasoning_effort,
+            }
+            print("Model and its reasoning setting have been saved.")
+            continue
+
+        if choice == "3":
+            reasoning_effort = choose_reasoning_effort(settings["model_info"])
+            settings["reasoning_effort"] = reasoning_effort
+            save_settings(settings["model_info"], reasoning_effort)
+            print("Reasoning effort has been saved.")
+            continue
+
+        if choice == "4":
+            selected_model = select_model()
+            reasoning_effort = choose_reasoning_effort(selected_model)
+            save_settings(selected_model, reasoning_effort)
+            settings = {
+                "model_id": selected_model["id"],
+                "model_info": selected_model,
+                "reasoning_effort": reasoning_effort,
+            }
+            print("Model and reasoning effort have been saved.")
+            continue
+
+        print("Please enter a number between 1 and 4.")
+
+
+def ask_yes_no(question):
+    while True:
+        answer = input(question).strip().lower()
+        if answer in ("y", "yes"):
+            return True
+        if answer in ("n", "no"):
+            return False
+        print("Please answer y or n.")
+
+
+def choose_input():
+    print("\nEnter your prompt. Finish by entering an empty line:")
+    prompt_lines = []
+
+    while True:
+        try:
+            line = input()
+        except EOFError:
+            break
+
+        if not line.strip():
+            break
+
+        prompt_lines.append(line)
+
+    prompt = "\n".join(prompt_lines).strip()
+    if not prompt:
+        raise SystemExit("Prompt cannot be empty.")
+
+    if not ask_yes_no("\nDo you also have a file to provide? (y/n): "):
+        return prompt
 
     try:
-        models = get_models(search_term)
-        selected_model = choose_model(models)
+        import tkinter as tk
+        from tkinter import filedialog
 
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+
+        file_path = filedialog.askopenfilename(
+            title="Select a file",
+            filetypes=[
+                ("Text files", "*.txt *.md *.csv *.json *.xml *.log"),
+                ("All files", "*.*"),
+            ],
+        )
+
+        root.destroy()
+
+    except Exception as error:
+        raise SystemExit(f"Could not open the file picker: {error}")
+
+    if not file_path:
+        print("No file selected. Sending your prompt without a file.")
+        return prompt
+
+    try:
+        with open(file_path, "rb") as file:
+            file_content = file.read()
+
+        try:
+            file_text = file_content.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            file_text = file_content.decode("cp1256")
+
+    except (OSError, UnicodeDecodeError) as error:
+        raise SystemExit(f"Could not read the selected file: {error}")
+
+    print(f"Selected file: {os.path.basename(file_path)}")
+    print(f"File size: {len(file_content):,} bytes")
+
+    return (
+        f"{prompt}\n\n"
+        f"File name: {os.path.basename(file_path)}\n"
+        "File content:\n"
+        f"{file_text}"
+    )
+
+
+def main():
+    settings = load_settings()
+
+    try:
+        settings = configure_settings(settings)
     except HTTPError as error:
         details = error.read().decode("utf-8", errors="replace")
         raise SystemExit(f"Could not load models (HTTP {error.code}): {details}")
-
     except URLError as error:
         raise SystemExit(f"Could not connect to OpenRouter: {error.reason}")
-
     except (KeyError, json.JSONDecodeError) as error:
         raise SystemExit(f"Unexpected response from OpenRouter: {error}")
 
-    model_id = selected_model["id"]
-    print(f"\nSelected model: {model_id}")
-
-    reasoning_effort = choose_reasoning_effort(selected_model)
+    model_id = settings["model_id"]
+    reasoning_effort = settings.get("reasoning_effort")
+    print(f"\nUsing model: {model_id}")
+    print(f"Reasoning effort: {reasoning_effort or 'Not set'}")
 
     user_prompt = choose_input()
 
