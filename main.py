@@ -376,7 +376,6 @@ def main():
                     "content": user_prompt,
                 },
             ],
-            max_tokens=2000,
             **request_options,
         )
 
